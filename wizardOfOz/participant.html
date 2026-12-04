@@ -113,15 +113,6 @@
       transition: width 0.25s ease, background-color 0.25s ease;
     }
 
-    #mark {
-      position: absolute;
-      top: -9px;
-      width: 3px;
-      height: 44px;
-      margin-left: -1px;
-      background: var(--ink);
-    }
-
     #takeover {
       padding: 28px 80px;
       border: none;
@@ -188,7 +179,6 @@
             <img id="robot-picture" alt="" hidden>
           </div>
           <div id="fill"></div>
-          <div id="mark"></div>
         </div>
       </div>
     </section>
@@ -212,8 +202,6 @@
       CONVERGING: 'var(--converging)',
       OVERTHINKING: 'var(--overthinking)',
     };
-    // Where the answer mark sits on the progress bar (percent).
-    const ANSWER_MARK = 80;
 
     const element = (id) => document.getElementById(id);
     let socket = null;
@@ -223,8 +211,6 @@
     let lockedSeq = null;    // trial this screen has already taken over
     let pendingTakeover = null;
     let robotPictureRequested = false;
-
-    element('mark').style.left = `${ANSWER_MARK}%`;
 
     function connect() {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
