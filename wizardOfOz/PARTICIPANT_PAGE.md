@@ -17,8 +17,8 @@ The original wizard page (`/`) and the robot connection work exactly as before.
 
 - Participant ID and condition:
   - **none**: Take over button only
-  - **basic**: robot state and elapsed time
-  - **detailed**: state, time and a progress bar with an "answers here" mark, and a small
+  - **basic**: robot state
+  - **detailed**: state and a progress bar with a line marking where the robot answers, and a small
     robot icon riding the bar's leading edge. To show a picture of your own robot instead, save it as
     `wizardOfOz/robot-icon.png` (or `.jpg`, `.jpeg`, `.webp`, `.svg`) and restart the server.
 - Start thinking (`S`), state buttons (`1` `2` `3`), progress slider, End trial (`E`).

@@ -76,12 +76,6 @@
       font-weight: 600;
     }
 
-    #clock {
-      color: var(--muted);
-      font-size: 32px;
-      font-variant-numeric: tabular-nums;
-    }
-
     #bar-area {
       margin-top: 76px;
     }
@@ -126,15 +120,6 @@
       height: 44px;
       margin-left: -1px;
       background: var(--ink);
-    }
-
-    #mark-label {
-      position: absolute;
-      top: 42px;
-      transform: translateX(-50%);
-      color: var(--muted);
-      font-size: 17px;
-      white-space: nowrap;
     }
 
     #takeover {
@@ -186,7 +171,6 @@
     <section id="window" class="card" hidden>
       <div class="status-row">
         <span id="state">Thinking</span>
-        <span id="clock">0:00</span>
       </div>
       <div id="bar-area" hidden>
         <div class="bar">
@@ -205,7 +189,6 @@
           </div>
           <div id="fill"></div>
           <div id="mark"></div>
-          <span id="mark-label">answers here</span>
         </div>
       </div>
     </section>
@@ -229,7 +212,7 @@
       CONVERGING: 'var(--converging)',
       OVERTHINKING: 'var(--overthinking)',
     };
-    // Where the "answers here" mark sits on the progress bar (percent).
+    // Where the answer mark sits on the progress bar (percent).
     const ANSWER_MARK = 80;
 
     const element = (id) => document.getElementById(id);
@@ -242,7 +225,6 @@
     let robotPictureRequested = false;
 
     element('mark').style.left = `${ANSWER_MARK}%`;
-    element('mark-label').style.left = `${ANSWER_MARK}%`;
 
     function connect() {
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -280,7 +262,6 @@
       }
       snapshot = message;
       render();
-      tick();
     }
 
     function render() {
@@ -315,17 +296,6 @@
         element('robot-picture').src = snapshot.robotIcon;
       }
     }
-
-    function tick() {
-      const trial = snapshot && snapshot.trial;
-      if (!trial || !trial.active) {
-        return;
-      }
-      const seconds = Math.floor((performance.now() - localStart) / 1000);
-      element('clock').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-    }
-
-    setInterval(tick, 200);
 
     element('takeover').addEventListener('click', (event) => {
       const trial = snapshot && snapshot.trial;
