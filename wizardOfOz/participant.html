@@ -15,6 +15,8 @@
       --thinking: #5f6675;
       --converging: #2b78b8;
       --overthinking: #c8642a;
+      --stuck: #c8642a;
+      --answered: #2f7d4a;
       --take: #b93a2c;
     }
 
@@ -185,7 +187,7 @@
 
     <button id="takeover" type="button" hidden>Take over</button>
 
-    <p id="taken" hidden>You've taken over.<br><span>Answer the question yourself.</span></p>
+    <p id="taken" hidden>You've taken over.<br><span>Read the next question.</span></p>
   </main>
 
   <div id="connection"></div>
@@ -196,11 +198,15 @@
       THINKING: 'Thinking',
       CONVERGING: 'Converging',
       OVERTHINKING: 'Overthinking',
+      STUCK: "I'm stuck",
+      ANSWERED: 'Answered',
     };
     const STATE_COLORS = {
       THINKING: 'var(--thinking)',
       CONVERGING: 'var(--converging)',
       OVERTHINKING: 'var(--overthinking)',
+      STUCK: 'var(--stuck)',
+      ANSWERED: 'var(--answered)',
     };
 
     const element = (id) => document.getElementById(id);
@@ -240,24 +246,34 @@
 
     function applySnapshot(message) {
       const trial = message.trial;
+      let newTrial = false;
       // A new trial (or the first view after a reload): start the local timer from the
       // server's elapsed time, so a reloaded page continues instead of restarting.
       if (trial && trial.seq !== currentSeq) {
         currentSeq = trial.seq;
         localStart = performance.now() - (trial.elapsedMs || 0);
+        newTrial = true;
       }
       snapshot = message;
-      render();
+      render(newTrial);
     }
 
-    function render() {
+    // newTrial: put the bar at its start at once, instead of sliding back from the last trial.
+    function render(newTrial = false) {
       const trial = snapshot && snapshot.trial;
       const running = Boolean(trial && trial.active);
-      const takenOver = running && (trial.takenOver || lockedSeq === trial.seq);
-      const showWindow = running && !takenOver && snapshot.condition !== 'none';
+      // Taken over: confirmed by the server (the trial then ends), or pressed here and on its way.
+      // The next trial replaces this view when it starts.
+      const takenOver = Boolean(trial && (trial.takenOver || (running && lockedSeq === trial.seq)));
+      // An answered trial keeps its window ("Answered", full bar) until the next trial starts.
+      const answered = Boolean(trial && !running && trial.state === 'ANSWERED');
+      const showWindow = ((running && !takenOver) || answered) && snapshot.condition !== 'none';
 
-      element('waiting').hidden = running;
-      element('takeover').hidden = !running || takenOver;
+      const showButton = running && !takenOver;
+      element('waiting').hidden = running || takenOver || showWindow;
+      // While "Answered" is on screen the button keeps its place, so the window does not jump.
+      element('takeover').hidden = !showButton && !(answered && showWindow);
+      element('takeover').style.visibility = showButton ? '' : 'hidden';
       element('taken').hidden = !takenOver;
       element('window').hidden = !showWindow;
       element('bar-area').hidden = !(showWindow && snapshot.condition === 'detailed');
@@ -266,10 +282,18 @@
         const color = STATE_COLORS[trial.state] || STATE_COLORS.THINKING;
         element('state').textContent = STATE_LABELS[trial.state] || trial.state;
         element('state').style.background = color;
+        const moving = [element('fill'), element('robot')];
+        if (newTrial) {
+          moving.forEach((part) => { part.style.transition = 'none'; });
+        }
         element('fill').style.width = `${trial.progress}%`;
         element('fill').style.background = color;
         element('robot').style.left = `${trial.progress}%`;
         element('robot').style.color = color;
+        if (newTrial) {
+          void element('fill').offsetWidth;  // apply the jump before turning the animation back on
+          moving.forEach((part) => { part.style.transition = ''; });
+        }
       }
 
       // Swap the built-in drawing for the team's own picture when the server has one.

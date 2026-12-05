@@ -49,6 +49,16 @@ function sendToDashboards(message) {
   }
 }
 
+// Changes to the participant's window (trial started, answered, stuck, take-over)
+// are listed on the dashboard as "Window" lines.
+windowHub.setWizardPageNotifier((text) => {
+  sendToDashboards({
+    direction: 'window',
+    text,
+    timestamp: new Date().toISOString(),
+  });
+});
+
 // Route dashboard messages to every connected robot.
 function sendToRobots(text) {
   for (const socket of robotClients) {
@@ -80,6 +90,14 @@ socketServer.on('connection', (socket, request) => {
 
         if (typeof data.text === 'string' && data.text.trim()) {
           const text = data.text.trim();
+
+          // "stuck" only changes the participant's window: it shows "I'm stuck" and the
+          // progress bar freezes. The robot does not say it.
+          if (windowHub.isStuckCommand(text)) {
+            windowHub.robotStuck();
+            return;
+          }
+
           sendToRobots(text);
 
           sendToDashboards({
@@ -87,6 +105,10 @@ socketServer.on('connection', (socket, request) => {
             text,
             timestamp: new Date().toISOString(),
           });
+
+          // While a trial runs, any other line is the robot's answer: the window shows
+          // "Answered", the progress bar fills to 100% and the trial ends.
+          windowHub.robotAnswered(text);
         }
       } catch {
         console.log('Dashboard sent invalid JSON');
