@@ -32,6 +32,15 @@
       color: #2e7d32;
     }
 
+    .window {
+      color: #6a3d9a;
+    }
+
+    #hint {
+      color: #666;
+      font-size: 13px;
+    }
+
     .timestamp {
       color: #666;
       font-size: 12px;
@@ -67,6 +76,8 @@
     <input id="messageInput" type="text" placeholder="Enter text to send" autocomplete="off">
     <button type="submit">Send</button>
   </form>
+  <p id="hint">While a trial is running, the line you send is the robot's answer: the participant's window shows
+    "Answered" and the trial ends. Send <b>stuck</b> to show "I'm stuck" and freeze the progress bar; the robot doesn't say it.</p>
 
   <script>
     const messagesElement = document.getElementById('messages');
@@ -87,7 +98,7 @@
       timestamp.className = 'timestamp';
       timestamp.textContent = new Date(message.timestamp).toLocaleTimeString();
 
-      const direction = message.direction === 'received' ? 'Received' : 'Sent';
+      const direction = { received: 'Received', window: 'Window' }[message.direction] || 'Sent';
       const text = document.createTextNode(`${direction}: ${message.text}`);
 
       item.append(timestamp, text);

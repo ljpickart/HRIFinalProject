@@ -6,6 +6,10 @@
 //   GET /control              the wizard's control page (control.html)
 //   ws  ?role=participant     receives window updates only; may only send a take-over
 //   ws  ?role=control         drives the window (the control page, later the trial runner)
+// Lines typed on the original wizard page (/) also drive the window, through index.js:
+//   "stuck"         the window shows "I'm stuck" and the progress bar freezes (not spoken)
+//   any other line  while a trial runs, the robot's answer: "Answered", bar at 100%, trial ends
+// A take-over ends the trial, and the next trial starts by itself NEXT_TRIAL_DELAY_MS later.
 // Every event is appended to a CSV file in wizardOfOz/logs/ (or $LOG_DIR).
 
 const fs = require('fs');
@@ -27,7 +31,12 @@ const ROBOT_ICON_TYPES = {
   '.svg': 'image/svg+xml',
 };
 const CONDITIONS = ['none', 'basic', 'detailed'];
-const STATES = ['THINKING', 'CONVERGING', 'OVERTHINKING'];
+// States the control page can set. A trial ended by the robot's answer gets the state ANSWERED.
+const STATES = ['THINKING', 'CONVERGING', 'OVERTHINKING', 'STUCK'];
+// After a take-over the participant reads the next question straight away, so the next trial
+// starts by itself after this gap. Meanwhile the page confirms the take-over, and a double
+// press cannot also take over the new trial.
+const NEXT_TRIAL_DELAY_MS = 1000;
 const LOG_DIR = process.env.LOG_DIR || path.join(__dirname, 'logs');
 const LOG_COLUMNS = [
   'server_time_iso', 'server_time_ms', 'participant_id', 'condition', 'trial_id',
@@ -38,9 +47,14 @@ const participantClients = new Set();
 const controlClients = new Set();
 
 const session = { participantId: '', condition: 'none', trialCount: 0 };
-// The current (or last) trial: { seq, id, active, startPerf, state, progress, takeover, endElapsedMs }
+// The current (or last) trial:
+// { seq, id, active, auto, startPerf, state, progress, takeover, endElapsedMs, endReason }
 let trial = null;
 let logPath = null;
+// Pending automatic start of the next trial after a take-over.
+let nextTrialTimer = null;
+// Shows a short note on the original wizard page; index.js connects it.
+let notifyWizardPage = () => {};
 
 function send(socket, message) {
   if (socket.readyState === WebSocket.OPEN) {
@@ -101,7 +115,8 @@ function controlStatus() {
     condition: session.condition,
     participantsConnected: participantClients.size,
     logFile: logPath,
-    trial: trial ? { ...trialView(), takeover: trial.takeover } : null,
+    trial: trial ? { ...trialView(), takeover: trial.takeover, auto: trial.auto, endReason: trial.endReason } : null,
+    nextTrialPending: Boolean(nextTrialTimer),
   };
 }
 
@@ -148,10 +163,92 @@ function logEvent(event, { value = '', clientElapsedMs = '', serverElapsedMs } =
   });
 }
 
+// reason: answered, takeover, wizard (End trial) or replaced (a new trial was started).
 function endTrial(reason) {
   trial.endElapsedMs = trialElapsedMs();
   trial.active = false;
+  trial.endReason = reason;
   logEvent('trial_end', { value: reason, serverElapsedMs: trial.endElapsedMs });
+}
+
+const seconds = (ms) => (ms / 1000).toFixed(1);
+
+function cancelNextTrial() {
+  const pending = Boolean(nextTrialTimer);
+  clearTimeout(nextTrialTimer);
+  nextTrialTimer = null;
+  return pending;
+}
+
+// auto: started by itself after a take-over, not by Start thinking.
+function startTrial(label, auto = false) {
+  cancelNextTrial();
+  if (trial && trial.active) {
+    endTrial('replaced');
+  }
+  session.trialCount += 1;
+  trial = {
+    seq: session.trialCount,
+    id: label || String(session.trialCount),
+    active: true,
+    auto,
+    startPerf: performance.now(),
+    state: 'THINKING',
+    progress: 0,
+    takeover: null,
+    endElapsedMs: null,
+    endReason: null,
+  };
+  logEvent('trial_start', { value: auto ? 'THINKING (auto)' : 'THINKING', serverElapsedMs: 0 });
+  notifyWizardPage(auto ? `Trial ${trial.id} started by itself after the take-over.` : `Trial ${trial.id} started.`);
+}
+
+function scheduleNextTrial() {
+  cancelNextTrial();
+  nextTrialTimer = setTimeout(() => {
+    nextTrialTimer = null;
+    startTrial('', true);
+    publish();
+  }, NEXT_TRIAL_DELAY_MS);
+}
+
+// "I'm stuck": the progress bar keeps its value until the state changes or the trial ends.
+function applyStuck() {
+  if (trial.state !== 'STUCK') {
+    trial.state = 'STUCK';
+    logEvent('state', { value: 'STUCK' });
+  }
+  notifyWizardPage(`Trial ${trial.id}: window shows "I'm stuck", progress bar frozen at ${trial.progress}%.`);
+}
+
+// "stuck" typed on the wizard page. The robot does not say it.
+function robotStuck() {
+  if (!trial || !trial.active) {
+    notifyWizardPage('No trial is running, so "stuck" changed nothing. The robot did not say it.');
+    return;
+  }
+  applyStuck();
+  publish();
+}
+
+// Any other line typed on the wizard page. While a trial runs it is the robot's answer;
+// between trials it is only spoken.
+function robotAnswered(text) {
+  if (!trial || !trial.active) {
+    return;
+  }
+  trial.state = 'ANSWERED';
+  trial.progress = 100;
+  logEvent('answer', { value: text });
+  endTrial('answered');
+  publish();
+  notifyWizardPage(`Trial ${trial.id}: window shows "Answered", bar at 100%, trial ended at ${seconds(trial.endElapsedMs)} s.`);
+}
+
+const isStuckCommand = (text) => /^stuck[.!]?$/i.test(String(text).trim());
+
+function setWizardPageNotifier(callback) {
+  notifyWizardPage = callback;
 }
 
 function replyError(socket, message) {
@@ -183,25 +280,9 @@ function handleControlMessage(socket, raw) {
       session.condition = message.value;
       logEvent('condition', { value: message.value });
       break;
-    case 'start_trial': {
-      if (trial && trial.active) {
-        endTrial('replaced');
-      }
-      session.trialCount += 1;
-      const label = String(message.value ?? '').trim().slice(0, 40);
-      trial = {
-        seq: session.trialCount,
-        id: label || String(session.trialCount),
-        active: true,
-        startPerf: performance.now(),
-        state: 'THINKING',
-        progress: 0,
-        takeover: null,
-        endElapsedMs: null,
-      };
-      logEvent('trial_start', { value: 'THINKING', serverElapsedMs: 0 });
+    case 'start_trial':
+      startTrial(String(message.value ?? '').trim().slice(0, 40));
       break;
-    }
     case 'set_state':
       if (!trial || !trial.active) {
         replyError(socket, 'Start a trial first');
@@ -211,12 +292,23 @@ function handleControlMessage(socket, raw) {
         replyError(socket, `Unknown state: ${message.value}`);
         return;
       }
+      if (message.value === 'STUCK') {
+        applyStuck();
+        break;
+      }
       trial.state = message.value;
       logEvent('state', { value: message.value });
       break;
     case 'set_progress': {
       if (!trial || !trial.active) {
         replyError(socket, 'Start a trial first');
+        return;
+      }
+      if (trial.state === 'STUCK') {
+        // Frozen. Only a released slider gets a reply, so a drag does not flood the page.
+        if (message.final !== false) {
+          replyError(socket, 'The progress bar is frozen while the robot is stuck');
+        }
         return;
       }
       const value = Number(message.value);
@@ -233,10 +325,17 @@ function handleControlMessage(socket, raw) {
     }
     case 'end_trial':
       if (!trial || !trial.active) {
+        // Pressed in the gap after a take-over: the next trial does not start by itself.
+        if (cancelNextTrial()) {
+          logEvent('next_trial_cancelled');
+          notifyWizardPage('The next trial will not start by itself; use Start thinking.');
+          break;
+        }
         replyError(socket, 'No trial is running');
         return;
       }
       endTrial('wizard');
+      notifyWizardPage(`Trial ${trial.id} ended from the control page.`);
       break;
     default:
       replyError(socket, `Unknown command: ${message.cmd}`);
@@ -261,10 +360,13 @@ function handleParticipantMessage(socket, raw) {
   const clientElapsedMs = Number.isFinite(reported) ? Math.max(0, Math.round(reported)) : '';
 
   if (!trial || !trial.active || message.trialSeq !== trial.seq) {
-    logEvent('takeover_ignored', {
-      value: trial && trial.active ? 'different trial' : 'no trial running',
-      clientElapsedMs,
-    });
+    let reason = 'no trial running';
+    if (trial && trial.active) {
+      reason = 'different trial';
+    } else if (trial && trial.takeover && message.trialSeq === trial.seq) {
+      reason = 'already taken over';
+    }
+    logEvent('takeover_ignored', { value: reason, clientElapsedMs });
     send(socket, participantSnapshot());
     return;
   }
@@ -277,9 +379,15 @@ function handleParticipantMessage(socket, raw) {
   const serverElapsedMs = trialElapsedMs();
   trial.takeover = { clientElapsedMs, serverElapsedMs, time: new Date().toISOString() };
   logEvent('takeover', { clientElapsedMs, serverElapsedMs });
-  const seconds = clientElapsedMs === '' ? '?' : (clientElapsedMs / 1000).toFixed(2);
-  console.log(`Participant took over: trial ${trial.id} at ${seconds} s`);
+  const pressedAt = clientElapsedMs === '' ? '?' : (clientElapsedMs / 1000).toFixed(2);
+  console.log(`Participant took over: trial ${trial.id} at ${pressedAt} s`);
+  // The participant goes straight on to the next question, so this trial ends here
+  // and the next one starts by itself.
+  endTrial('takeover');
+  scheduleNextTrial();
   publish();
+  notifyWizardPage(`Participant took over trial ${trial.id} at ${seconds(clientElapsedMs === '' ? serverElapsedMs : clientElapsedMs)} s, `
+    + 'so skip its answer. The next trial starts by itself.');
 }
 
 // Serve the two pages. Returns true when the request was handled here.
@@ -362,4 +470,11 @@ function handleConnection(socket, request) {
   return false;
 }
 
-module.exports = { handleHttp, handleConnection };
+module.exports = {
+  handleHttp,
+  handleConnection,
+  isStuckCommand,
+  robotStuck,
+  robotAnswered,
+  setWizardPageNotifier,
+};

@@ -202,11 +202,13 @@ async function main() {
     const latestStatus = [...control.messages].reverse().find((entry) => entry.message.type === 'status');
     check('the participant page cannot change the condition', latestStatus && latestStatus.message.condition === 'detailed');
 
-    // 5. Take over 1.5 s into the trial.
+    // 5. Take over 1.5 s into the trial: the trial ends there and the next one starts by itself.
     await sleep(Math.max(0, 1500 - (performance.now() - startedAt)));
     const clientElapsedMs = Math.round(performance.now() - startedAt);
     const c1 = control.mark();
     p0 = participant.mark();
+    let w0 = dashboard.mark();
+    const takeoverSentAt = performance.now();
     participant.send({ type: 'takeover', trialSeq: seq, clientElapsedMs });
     const alert = await control.waitFor((m) => m.type === 'status' && m.trial && m.trial.takeover, c1);
     check('the take-over reaches the control page', alert);
@@ -216,32 +218,115 @@ async function main() {
         `${takeover.clientElapsedMs} ms`);
       check('the server clock agrees within 100 ms', Math.abs(takeover.serverElapsedMs - clientElapsedMs) <= 100,
         `server ${takeover.serverElapsedMs} ms, screen ${clientElapsedMs} ms`);
+      check('the take-over ends the trial and queues the next one',
+        !alert.message.trial.active && alert.message.trial.endReason === 'takeover' && alert.message.nextTrialPending);
     }
     check('the participant page is told the take-over landed',
-      await participant.waitFor((m) => m.type === 'snapshot' && m.trial && m.trial.takenOver, p0));
+      await participant.waitFor((m) => m.type === 'snapshot' && m.trial && m.trial.seq === seq && m.trial.takenOver, p0));
+    check("Logan's page is told about the take-over",
+      await dashboard.waitFor((m) => m.direction === 'window' && m.text.includes('took over trial 1'), w0));
 
+    // A double press of the same trial is not a second take-over.
     participant.send({ type: 'takeover', trialSeq: seq, clientElapsedMs: clientElapsedMs + 300 });
-    await sleep(300);
+
+    const next = await participant.waitFor(
+      (m) => m.type === 'snapshot' && m.trial && m.trial.active && m.trial.seq > seq, p0, 3000);
+    check('the next trial starts by itself after a take-over', next);
+    if (!next) {
+      throw new Error('the next trial did not start by itself');
+    }
+    const gap = Math.round(next.at - takeoverSentAt);
+    check('it starts after the short confirmation gap, not at once', gap >= 900 && gap < 1600, `${gap} ms`);
+    const seq2 = next.message.trial.seq;
+    check('the new trial starts fresh: thinking, bar at 0, Take over ready',
+      next.message.trial.state === 'THINKING' && next.message.trial.progress === 0 && !next.message.trial.takenOver);
+    const autoStatus = await control.waitFor((m) => m.type === 'status' && m.trial && m.trial.seq === seq2, c1);
+    check('the control page sees it as started by itself', autoStatus && autoStatus.message.trial.auto === true);
 
     // 6. A reloaded participant page resumes the running trial.
+    await sleep(400);
     await participant.close();
     participant = new Client('?role=participant');
     await participant.open();
     const resumed = await participant.waitFor((m) => m.type === 'snapshot');
     const resumedTrial = resumed && resumed.message.trial;
     check('a reloaded participant page resumes the trial where it was',
-      resumedTrial && resumedTrial.seq === seq && resumedTrial.takenOver && resumedTrial.elapsedMs >= 1500,
+      resumedTrial && resumedTrial.seq === seq2 && resumedTrial.active && resumedTrial.elapsedMs >= 400,
       resumedTrial ? `${resumedTrial.elapsedMs} ms elapsed` : 'no snapshot');
 
-    // 7. End the trial; a late press is ignored.
+    // 7. A line typed on Logan's page while a trial runs is the robot's answer.
+    const answerText = 'The answer is 75 dollars';
     p0 = participant.mark();
-    control.send({ cmd: 'end_trial' });
-    check('the end of the trial reaches the participant page',
-      await participant.waitFor((m) => m.type === 'snapshot' && m.trial && !m.trial.active, p0));
-    participant.send({ type: 'takeover', trialSeq: seq, clientElapsedMs: 9999 });
-    await sleep(300);
+    r0 = robot.mark();
+    w0 = dashboard.mark();
+    const c2 = control.mark();
+    dashboard.send({ text: answerText });
+    check('the answer still reaches the robot', await robot.waitFor((m) => m === answerText, r0));
+    const answered = await participant.waitFor(
+      (m) => m.type === 'snapshot' && m.trial && m.trial.seq === seq2 && !m.trial.active, p0);
+    check('the window shows Answered, the bar fills to 100% and the trial ends',
+      answered && answered.message.trial.state === 'ANSWERED' && answered.message.trial.progress === 100);
+    check('the control page sees the trial answered',
+      await control.waitFor((m) => m.type === 'status' && m.trial && m.trial.seq === seq2 && m.trial.endReason === 'answered', c2));
+    check("Logan's page shows the sent line and the window change",
+      await dashboard.waitFor((m) => m.direction === 'sent' && m.text === answerText, w0)
+      && await dashboard.waitFor((m) => m.direction === 'window' && m.text.includes('Answered'), w0));
+    await sleep(1300);
+    check('no trial starts by itself after an answer',
+      !participant.since(p0).some((m) => m.type === 'snapshot' && m.trial && m.trial.seq > seq2));
+    check('the participant page never receives the answer text', !mentions(participant.since(0), answerText));
+    // A press that arrives after the answer is ignored.
+    participant.send({ type: 'takeover', trialSeq: seq2, clientElapsedMs: 9999 });
+    await sleep(200);
 
-    // 8. A second, labelled trial with no take-over, ended by the next start.
+    // 8. "stuck" typed on Logan's page: the window shows "I'm stuck", the bar freezes, the robot says nothing.
+    p0 = participant.mark();
+    control.send({ cmd: 'start_trial' });
+    const third = await participant.waitFor(
+      (m) => m.type === 'snapshot' && m.trial && m.trial.active && m.trial.seq > seq2, p0);
+    if (!third) {
+      throw new Error('trial 3 did not start');
+    }
+    const seq3 = third.message.trial.seq;
+    const startedAt3 = third.at;
+    control.send({ cmd: 'set_progress', value: 40 });
+    await participant.waitFor((m) => m.type === 'snapshot' && m.trial && m.trial.progress === 40, p0);
+    p0 = participant.mark();
+    r0 = robot.mark();
+    w0 = dashboard.mark();
+    const c3 = control.mark();
+    dashboard.send({ text: 'Stuck' });
+    const stuck = await participant.waitFor((m) => m.type === 'snapshot' && m.trial && m.trial.state === 'STUCK', p0);
+    check('"stuck" makes the window show I\'m stuck, bar kept where it was',
+      stuck && stuck.message.trial.active && stuck.message.trial.progress === 40);
+    check("Logan's page confirms it", await dashboard.waitFor((m) => m.direction === 'window' && m.text.includes("I'm stuck"), w0));
+    control.send({ cmd: 'set_progress', value: 80 });
+    check('the progress slider is refused while stuck', await control.waitFor((m) => m.type === 'error' && m.message.includes('frozen'), c3));
+    await sleep(300);
+    check('the participant\'s bar stays frozen',
+      !participant.since(p0).some((m) => m.type === 'snapshot' && m.trial && m.trial.progress !== 40));
+    check('the robot never receives "stuck"', robot.since(r0).length === 0);
+    check('"stuck" is not listed as a sent line', !dashboard.since(w0).some((m) => m.direction === 'sent'));
+
+    // Take over during "I'm stuck", then End trial within the gap: nothing starts by itself.
+    p0 = participant.mark();
+    const c4 = control.mark();
+    participant.send({ type: 'takeover', trialSeq: seq3, clientElapsedMs: Math.round(performance.now() - startedAt3) });
+    await control.waitFor((m) => m.type === 'status' && m.trial && m.trial.seq === seq3 && m.trial.takeover, c4);
+    control.send({ cmd: 'end_trial' });
+    await sleep(1400);
+    check('End trial right after a take-over stops the next trial from starting',
+      !participant.since(p0).some((m) => m.type === 'snapshot' && m.trial && m.trial.seq > seq3));
+
+    // 9. "stuck" with no trial running changes nothing and is not spoken.
+    r0 = robot.mark();
+    w0 = dashboard.mark();
+    dashboard.send({ text: 'stuck' });
+    check('"stuck" between trials is not spoken, and Logan\'s page says why',
+      await dashboard.waitFor((m) => m.direction === 'window' && m.text.includes('No trial is running'), w0)
+      && robot.since(r0).length === 0);
+
+    // 10. A labelled trial with no take-over, ended by the next start.
     control.send({ cmd: 'start_trial', value: 'B2' });
     await sleep(400);
     control.send({ cmd: 'start_trial' });
@@ -249,11 +334,12 @@ async function main() {
     control.send({ cmd: 'end_trial' });
     await sleep(300);
 
-    // 9. The log file.
+    // 11. The log file.
     const { files, rows } = readLog();
     check('exactly one log file was written', files.length === 1, files.join(', '));
     const takeovers = rows.filter((row) => row.event === 'takeover');
-    check('exactly one take-over row (the double press was ignored)', takeovers.length === 1, `${takeovers.length} rows`);
+    check('one take-over row per take-over (the double press was ignored)',
+      takeovers.length === 2 && takeovers[0].trial_id === '1' && takeovers[1].trial_id === '3', `${takeovers.length} rows`);
     if (takeovers[0]) {
       const row = takeovers[0];
       check('the take-over row has participant, condition and trial',
@@ -261,7 +347,21 @@ async function main() {
       check('the take-over row has both elapsed times',
         Number(row.client_elapsed_ms) === clientElapsedMs && row.server_elapsed_ms !== '');
     }
-    check('a press after the trial ended is logged as ignored', rows.some((row) => row.event === 'takeover_ignored'));
+    check('the double press is logged as ignored',
+      rows.some((row) => row.event === 'takeover_ignored' && row.value === 'already taken over'));
+    check('a press after the trial ended is logged as ignored',
+      rows.some((row) => row.event === 'takeover_ignored' && row.trial_id === '2'));
+    check('the taken-over trial ends as takeover',
+      rows.some((row) => row.event === 'trial_end' && row.trial_id === '1' && row.value === 'takeover'));
+    check('the next trial is logged as started by itself',
+      rows.some((row) => row.event === 'trial_start' && row.trial_id === '2' && row.value === 'THINKING (auto)'));
+    check('the answer is logged with its text',
+      rows.some((row) => row.event === 'answer' && row.trial_id === '2' && row.value === answerText));
+    check('the answered trial ends as answered',
+      rows.some((row) => row.event === 'trial_end' && row.trial_id === '2' && row.value === 'answered'));
+    check('"stuck" is logged as a state change',
+      rows.some((row) => row.event === 'state' && row.trial_id === '3' && row.value === 'STUCK'));
+    check('the stopped automatic start is logged', rows.some((row) => row.event === 'next_trial_cancelled'));
     check('a labelled trial keeps its label', rows.some((row) => row.event === 'trial_start' && row.trial_id === 'B2'));
     check('starting a new trial ends the old one', rows.some((row) => row.event === 'trial_end' && row.value === 'replaced'));
     for (const event of ['participant', 'condition', 'trial_start', 'state', 'progress', 'trial_end',

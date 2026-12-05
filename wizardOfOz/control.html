@@ -131,7 +131,9 @@
 </head>
 <body>
   <h1>Participant screen control</h1>
-  <p class="sub">Drives the participant page at <code>/participant</code>. Robot speech stays on the original wizard page at <code>/</code>.</p>
+  <p class="sub">Drives the participant page at <code>/participant</code>. Robot speech stays on the original wizard page at <code>/</code>,
+    where a line sent during a trial is the robot's answer (the window shows "Answered" and the trial ends) and
+    <code>stuck</code> shows "I'm stuck" and freezes the progress bar. After a take-over the next trial starts by itself.</p>
 
   <div id="alert"></div>
 
@@ -151,8 +153,8 @@
       <label style="margin-left: 18px;">Condition
         <select id="condition">
           <option value="none">None (no window)</option>
-          <option value="basic">Basic (state and time)</option>
-          <option value="detailed">Detailed (state, time and progress bar)</option>
+          <option value="basic">Basic (state)</option>
+          <option value="detailed">Detailed (state and progress bar)</option>
         </select>
       </label>
     </div>
@@ -169,12 +171,13 @@
       <button type="button" data-state="THINKING">Thinking <kbd>1</kbd></button>
       <button type="button" data-state="CONVERGING">Converging <kbd>2</kbd></button>
       <button type="button" data-state="OVERTHINKING">Overthinking <kbd>3</kbd></button>
+      <button type="button" data-state="STUCK">I'm stuck <kbd>4</kbd></button>
     </div>
     <div class="row">
       <span class="muted">Progress</span>
       <input id="progress" type="range" min="0" max="100" step="1" value="0">
       <span id="progressValue">0%</span>
-      <span class="muted" style="font-size: 13px;">shown in the detailed condition only</span>
+      <span class="muted" style="font-size: 13px;">shown in the detailed condition only; frozen while stuck</span>
     </div>
   </section>
 
@@ -244,26 +247,40 @@
       if (trial && trial.seq !== trialSeq) {
         trialSeq = trial.seq;
         trialStartLocal = performance.now() - (trial.elapsedMs || 0);
+        // A trial that started by itself after a take-over keeps the take-over banner up.
+        if (!trial.auto) {
+          element('alert').style.display = 'none';
+          document.title = 'Participant screen control';
+        }
+      }
+      // ...until that trial ends without a take-over of its own.
+      if (trial && !trial.active && !trial.takeover) {
         element('alert').style.display = 'none';
         document.title = 'Participant screen control';
       }
       document.querySelectorAll('[data-state]').forEach((button) => {
         button.classList.toggle('current', Boolean(trial && trial.active && button.dataset.state === trial.state));
       });
-      if (trial && document.activeElement !== element('progress')) {
+      // The slider moves the bar only while a trial runs and the robot is not stuck.
+      const frozen = !trial || !trial.active || trial.state === 'STUCK';
+      element('progress').disabled = frozen;
+      if (trial && (frozen || document.activeElement !== element('progress'))) {
         element('progress').value = trial.progress;
-        element('progressValue').textContent = `${trial.progress}%`;
+        element('progressValue').textContent = `${trial.progress}%${trial.active && trial.state === 'STUCK' ? ' (frozen)' : ''}`;
       }
       if (trial && trial.takeover && alertedSeq !== trial.seq) {
         alertedSeq = trial.seq;
         const onScreen = (trial.takeover.clientElapsedMs / 1000).toFixed(1);
         const byServer = (trial.takeover.serverElapsedMs / 1000).toFixed(1);
-        element('alert').textContent = `Trial ${trial.id}: participant took over at ${onScreen} s (server clock ${byServer} s)`;
+        element('alert').textContent = `Trial ${trial.id}: participant took over at ${onScreen} s (server clock ${byServer} s). `
+          + 'The next trial starts by itself.';
         element('alert').style.display = 'block';
         document.title = `Take over at ${onScreen} s`;
       }
       renderTrialInfo();
     }
+
+    const END_WORDS = { answered: 'answered', takeover: 'taken over', wizard: 'ended', replaced: 'replaced' };
 
     function renderTrialInfo() {
       const trial = status && status.trial;
@@ -272,11 +289,13 @@
         return;
       }
       if (!trial.active) {
-        element('trialInfo').textContent = `Trial ${trial.id} ended at ${(trial.elapsedMs / 1000).toFixed(1)} s`;
+        const how = END_WORDS[trial.endReason] || 'ended';
+        const next = status.nextTrialPending ? ' · next trial starting…' : '';
+        element('trialInfo').textContent = `Trial ${trial.id} ${how} at ${(trial.elapsedMs / 1000).toFixed(1)} s${next}`;
         return;
       }
       const seconds = ((performance.now() - trialStartLocal) / 1000).toFixed(1);
-      element('trialInfo').textContent = `Trial ${trial.id} running · ${seconds} s${trial.takenOver ? ' · taken over' : ''}`;
+      element('trialInfo').textContent = `Trial ${trial.id} running · ${seconds} s${trial.auto ? ' · started after take-over' : ''}`;
     }
 
     setInterval(renderTrialInfo, 100);
@@ -335,6 +354,7 @@
         1: () => command('set_state', 'THINKING'),
         2: () => command('set_state', 'CONVERGING'),
         3: () => command('set_state', 'OVERTHINKING'),
+        4: () => command('set_state', 'STUCK'),
       };
       const action = shortcuts[event.key.toLowerCase()];
       if (action) {
