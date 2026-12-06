@@ -1,16 +1,15 @@
 // Participant screen and transparency-window control.
 //
-// Added alongside the robot/dashboard server in index.js; the original robot
-// and dashboard behaviour is unchanged. This module adds:
+// Added alongside the robot/dashboard server in index.js. This module adds:
 //   GET /participant          the participant-facing page (participant.html)
-//   GET /control              the wizard's control page (control.html)
+//   GET /control              redirects to the wizard page (/), which now has the trial controls
 //   ws  ?role=participant     receives window updates only; may only send a take-over
-//   ws  ?role=control         drives the window (the control page, later the trial runner)
-// Lines typed on the original wizard page (/) also drive the window, through index.js:
+//   ws  ?role=control         drives the window (the wizard page, later the trial runner)
+// Lines typed on the wizard page also drive the window, through index.js:
 //   "stuck"         the window shows "I'm stuck" and the progress bar freezes (not spoken)
 //   any other line  while a trial runs, the robot's answer: "Answered", bar at 100%, trial ends
-// A take-over ends the trial, and the next trial starts by itself NEXT_TRIAL_DELAY_MS later.
-// Every event is appended to a CSV file in wizardOfOz/logs/ (or $LOG_DIR).
+// After an answer or a take-over the next trial starts by itself (NEXT_AFTER_ANSWER_MS,
+// NEXT_AFTER_TAKEOVER_MS). Every event is appended to a CSV file in wizardOfOz/logs/ (or $LOG_DIR).
 
 const fs = require('fs');
 const path = require('path');
@@ -19,7 +18,6 @@ const WebSocket = require('ws');
 
 const PAGES = {
   '/participant': 'participant.html',
-  '/control': 'control.html',
 };
 // Optional picture for the progress bar's robot icon: put robot-icon.png (or .jpg, .jpeg,
 // .webp, .svg) in this folder to replace the built-in drawing.
@@ -31,12 +29,14 @@ const ROBOT_ICON_TYPES = {
   '.svg': 'image/svg+xml',
 };
 const CONDITIONS = ['none', 'basic', 'detailed'];
-// States the control page can set. A trial ended by the robot's answer gets the state ANSWERED.
+// States the wizard page can set. A trial ended by the robot's answer gets the state ANSWERED.
 const STATES = ['THINKING', 'CONVERGING', 'OVERTHINKING', 'STUCK'];
-// After a take-over the participant reads the next question straight away, so the next trial
-// starts by itself after this gap. Meanwhile the page confirms the take-over, and a double
-// press cannot also take over the new trial.
-const NEXT_TRIAL_DELAY_MS = 1000;
+// The participant goes straight on to the next question, so after a take-over or an answer
+// the next trial starts by itself after a short gap:
+//   after a take-over  the page confirms it, and a double press cannot also take over the new trial;
+//   after an answer    "Answered" stays on screen while the robot says the answer.
+const NEXT_AFTER_TAKEOVER_MS = 1000;
+const NEXT_AFTER_ANSWER_MS = 3000;
 const LOG_DIR = process.env.LOG_DIR || path.join(__dirname, 'logs');
 const LOG_COLUMNS = [
   'server_time_iso', 'server_time_ms', 'participant_id', 'condition', 'trial_id',
@@ -51,8 +51,9 @@ const session = { participantId: '', condition: 'none', trialCount: 0 };
 // { seq, id, active, auto, startPerf, state, progress, takeover, endElapsedMs, endReason }
 let trial = null;
 let logPath = null;
-// Pending automatic start of the next trial after a take-over.
+// Pending automatic start of the next trial, and when it is due (performance.now()).
 let nextTrialTimer = null;
+let nextTrialDue = 0;
 // Shows a short note on the original wizard page; index.js connects it.
 let notifyWizardPage = () => {};
 
@@ -117,6 +118,7 @@ function controlStatus() {
     logFile: logPath,
     trial: trial ? { ...trialView(), takeover: trial.takeover, auto: trial.auto, endReason: trial.endReason } : null,
     nextTrialPending: Boolean(nextTrialTimer),
+    nextTrialInMs: nextTrialTimer ? Math.max(0, Math.round(nextTrialDue - performance.now())) : null,
   };
 }
 
@@ -133,7 +135,7 @@ function csvCell(value) {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-// Append one row to the CSV log and mirror it to the control pages.
+// Append one row to the CSV log and mirror it to the wizard page's log list.
 function logEvent(event, { value = '', clientElapsedMs = '', serverElapsedMs } = {}) {
   const now = Date.now();
   if (!logPath) {
@@ -180,8 +182,8 @@ function cancelNextTrial() {
   return pending;
 }
 
-// auto: started by itself after a take-over, not by Start thinking.
-function startTrial(label, auto = false) {
+// after: '' for Start thinking, or 'answer' / 'take-over' for a trial that started by itself.
+function startTrial(label, after = '') {
   cancelNextTrial();
   if (trial && trial.active) {
     endTrial('replaced');
@@ -191,7 +193,7 @@ function startTrial(label, auto = false) {
     seq: session.trialCount,
     id: label || String(session.trialCount),
     active: true,
-    auto,
+    auto: Boolean(after),
     startPerf: performance.now(),
     state: 'THINKING',
     progress: 0,
@@ -199,17 +201,18 @@ function startTrial(label, auto = false) {
     endElapsedMs: null,
     endReason: null,
   };
-  logEvent('trial_start', { value: auto ? 'THINKING (auto)' : 'THINKING', serverElapsedMs: 0 });
-  notifyWizardPage(auto ? `Trial ${trial.id} started by itself after the take-over.` : `Trial ${trial.id} started.`);
+  logEvent('trial_start', { value: after ? 'THINKING (auto)' : 'THINKING', serverElapsedMs: 0 });
+  notifyWizardPage(after ? `Trial ${trial.id} started by itself after the ${after}.` : `Trial ${trial.id} started.`);
 }
 
-function scheduleNextTrial() {
+function scheduleNextTrial(delayMs, after) {
   cancelNextTrial();
+  nextTrialDue = performance.now() + delayMs;
   nextTrialTimer = setTimeout(() => {
     nextTrialTimer = null;
-    startTrial('', true);
+    startTrial('', after);
     publish();
-  }, NEXT_TRIAL_DELAY_MS);
+  }, delayMs);
 }
 
 // "I'm stuck": the progress bar keeps its value until the state changes or the trial ends.
@@ -241,8 +244,10 @@ function robotAnswered(text) {
   trial.progress = 100;
   logEvent('answer', { value: text });
   endTrial('answered');
+  scheduleNextTrial(NEXT_AFTER_ANSWER_MS, 'answer');
   publish();
-  notifyWizardPage(`Trial ${trial.id}: window shows "Answered", bar at 100%, trial ended at ${seconds(trial.endElapsedMs)} s.`);
+  notifyWizardPage(`Trial ${trial.id} answered at ${seconds(trial.endElapsedMs)} s: window shows "Answered", bar at 100%. `
+    + `Next trial in ${seconds(NEXT_AFTER_ANSWER_MS)} s.`);
 }
 
 const isStuckCommand = (text) => /^stuck[.!]?$/i.test(String(text).trim());
@@ -325,7 +330,8 @@ function handleControlMessage(socket, raw) {
     }
     case 'end_trial':
       if (!trial || !trial.active) {
-        // Pressed in the gap after a take-over: the next trial does not start by itself.
+        // Pressed in the gap after an answer or a take-over (end of a block):
+        // the next trial does not start by itself.
         if (cancelNextTrial()) {
           logEvent('next_trial_cancelled');
           notifyWizardPage('The next trial will not start by itself; use Start thinking.');
@@ -335,7 +341,7 @@ function handleControlMessage(socket, raw) {
         return;
       }
       endTrial('wizard');
-      notifyWizardPage(`Trial ${trial.id} ended from the control page.`);
+      notifyWizardPage(`Trial ${trial.id} ended with End trial.`);
       break;
     default:
       replyError(socket, `Unknown command: ${message.cmd}`);
@@ -384,18 +390,26 @@ function handleParticipantMessage(socket, raw) {
   // The participant goes straight on to the next question, so this trial ends here
   // and the next one starts by itself.
   endTrial('takeover');
-  scheduleNextTrial();
+  scheduleNextTrial(NEXT_AFTER_TAKEOVER_MS, 'take-over');
   publish();
   notifyWizardPage(`Participant took over trial ${trial.id} at ${seconds(clientElapsedMs === '' ? serverElapsedMs : clientElapsedMs)} s, `
-    + 'so skip its answer. The next trial starts by itself.');
+    + `so skip its answer. Next trial in ${seconds(NEXT_AFTER_TAKEOVER_MS)} s.`);
 }
 
-// Serve the two pages. Returns true when the request was handled here.
+// Serve the participant page (the wizard page at / is served by index.js).
+// Returns true when the request was handled here.
 function handleHttp(request, response) {
   if (request.method !== 'GET') {
     return false;
   }
   const { pathname } = new URL(request.url, 'http://localhost');
+  // The control page is now part of the wizard page.
+  if (pathname === '/control') {
+    response.statusCode = 302;
+    response.setHeader('Location', '/');
+    response.end();
+    return true;
+  }
   if (pathname === '/robot-icon') {
     const icon = robotIconFile();
     if (!icon) {
