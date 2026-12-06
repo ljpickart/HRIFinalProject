@@ -1,142 +1,536 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Robot Messages</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wizard of Oz</title>
   <style>
     body {
-      max-width: 800px;
-      margin: 30px auto;
-      padding: 0 16px;
-      font-family: Arial, sans-serif;
+      max-width: 980px;
+      margin: 20px auto;
+      padding: 0 20px;
+      background: #f7f6f2;
+      color: #16213e;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     }
 
-    #messages {
-      height: 400px;
-      overflow-y: auto;
-      border: 1px solid #ccc;
-      padding: 12px;
-      margin-bottom: 16px;
-    }
-
-    .message {
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 16px;
       margin-bottom: 12px;
     }
 
-    .received {
-      color: #1565c0;
+    h1 {
+      margin: 0;
+      font-size: 22px;
     }
 
-    .sent {
+    section {
+      margin-bottom: 12px;
+      padding: 14px 16px;
+      border: 1px solid #ddd9d0;
+      border-radius: 12px;
+      background: #ffffff;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .row + .row {
+      margin-top: 12px;
+    }
+
+    .spacer {
+      flex: 1;
+    }
+
+    .label {
+      min-width: 64px;
+    }
+
+    button,
+    input[type="text"],
+    select {
+      padding: 7px 12px;
+      border: 1px solid #b9b5ab;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #16213e;
+      font: inherit;
+      font-size: 14px;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    button.primary {
+      border-color: #2b78b8;
+      background: #2b78b8;
+      color: #ffffff;
+    }
+
+    button.current {
+      border-color: #16213e;
+      background: #16213e;
+      color: #ffffff;
+    }
+
+    input[type="range"] {
+      width: 280px;
+    }
+
+    kbd {
+      padding: 0 4px;
+      border: 1px solid currentColor;
+      border-radius: 4px;
+      font-family: Consolas, monospace;
+      font-size: 11px;
+      opacity: 0.7;
+    }
+
+    #trialInfo {
+      font-size: 20px;
+      font-weight: 600;
+    }
+
+    #alert {
+      display: none;
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border: 1px solid #e3a296;
+      border-radius: 10px;
+      background: #fcebe8;
+      color: #8e2a1f;
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    #messageInput {
+      flex: 1;
+      min-width: 260px;
+      font-size: 16px;
+    }
+
+    .hint {
+      margin: 8px 0 0;
+      color: #6b6e78;
+      font-size: 13px;
+    }
+
+    #messages {
+      max-height: 360px;
+      margin: 12px 0 0;
+      padding: 0;
+      overflow: auto;
+      border-top: 1px solid #f0eee9;
+      list-style: none;
+      font-size: 14px;
+    }
+
+    #messages li {
+      padding: 5px 0;
+      border-bottom: 1px solid #f0eee9;
+    }
+
+    .time {
+      margin-right: 8px;
+      color: #8a8d96;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .who {
+      display: inline-block;
+      min-width: 66px;
+      font-weight: 600;
+    }
+
+    .sent .who {
       color: #2e7d32;
+    }
+
+    .received .who {
+      color: #1565c0;
     }
 
     .window {
       color: #6a3d9a;
     }
 
-    #hint {
-      color: #666;
+    .error {
+      color: #b3261e;
+    }
+
+    summary {
+      color: #6b6e78;
+      cursor: pointer;
+    }
+
+    #events {
+      max-height: 280px;
+      margin: 10px 0 0;
+      padding: 0;
+      overflow: auto;
+      list-style: none;
+      font-family: Consolas, monospace;
+      font-size: 12.5px;
+    }
+
+    #events li {
+      padding: 3px 0;
+      border-bottom: 1px solid #f0eee9;
+    }
+
+    .muted {
+      color: #6b6e78;
+    }
+
+    .small {
       font-size: 13px;
     }
 
-    .timestamp {
-      color: #666;
-      font-size: 12px;
-      margin-right: 8px;
+    .ok {
+      color: #1e7b45;
     }
 
-    #messageForm {
-      display: flex;
-      gap: 8px;
+    .bad {
+      color: #b3261e;
     }
 
-    #messageInput {
-      flex: 1;
-      padding: 8px;
-    }
-
-    button {
-      padding: 8px 16px;
-    }
-
-    #status {
-      min-height: 20px;
-      color: #666;
+    code {
+      font-size: 12.5px;
     }
   </style>
 </head>
 <body>
-  <h1>Robot Messages</h1>
-  <div id="status">Connecting...</div>
-  <div id="messages"></div>
+  <header>
+    <h1>Wizard of Oz</h1>
+    <div class="row">
+      <span id="server" class="bad">Connecting to the server…</span>
+      <span class="muted">·</span>
+      <span id="robots" class="bad">No robot connected</span>
+      <span class="muted">·</span>
+      <span id="screens" class="bad">No participant screen connected</span>
+    </div>
+  </header>
 
-  <form id="messageForm">
-    <input id="messageInput" type="text" placeholder="Enter text to send" autocomplete="off">
-    <button type="submit">Send</button>
-  </form>
-  <p id="hint">While a trial is running, the line you send is the robot's answer: the participant's window shows
-    "Answered" and the trial ends. Send <b>stuck</b> to show "I'm stuck" and freeze the progress bar; the robot doesn't say it.</p>
+  <section>
+    <div class="row">
+      <label>Participant ID <input id="participantId" type="text" size="10" placeholder="P01" autocomplete="off"></label>
+      <button id="setParticipant" type="button">Set</button>
+      <label style="margin-left: 18px;">Condition
+        <select id="condition">
+          <option value="none">None (no window)</option>
+          <option value="basic">Basic (state)</option>
+          <option value="detailed">Detailed (state and progress bar)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row muted small" style="gap: 6px 24px;">
+      <span>Participant screen: <code id="participantUrl"></code></span>
+      <span>Log file: <code id="logFile">created at the first event</code></span>
+    </div>
+  </section>
+
+  <section>
+    <div id="alert"></div>
+    <div class="row">
+      <span id="trialInfo">No trial running</span>
+      <span class="spacer"></span>
+      <button id="start" class="primary" type="button">Start thinking <kbd>S</kbd></button>
+      <button id="end" type="button">End trial <kbd>E</kbd></button>
+    </div>
+    <div class="row">
+      <span class="muted label">State</span>
+      <button type="button" data-state="THINKING">Thinking <kbd>1</kbd></button>
+      <button type="button" data-state="CONVERGING">Converging <kbd>2</kbd></button>
+      <button type="button" data-state="OVERTHINKING">Overthinking <kbd>3</kbd></button>
+      <button type="button" data-state="STUCK">I'm stuck <kbd>4</kbd></button>
+    </div>
+    <div class="row">
+      <span class="muted label">Progress</span>
+      <input id="progress" type="range" min="0" max="100" step="1" value="0">
+      <span id="progressValue">0%</span>
+      <span class="muted small">shown in the detailed condition only; frozen while stuck</span>
+    </div>
+  </section>
+
+  <section>
+    <form id="messageForm" class="row">
+      <input id="messageInput" type="text" placeholder="What the robot says" autocomplete="off">
+      <button type="submit" class="primary">Send</button>
+    </form>
+    <p class="hint">While a trial runs, the line you send is the robot's answer: the window shows "Answered" and the next
+      trial starts by itself a moment later. Send <b>stuck</b> to show "I'm stuck" and freeze the progress bar; the robot
+      doesn't say it. Lines sent between trials are only spoken.</p>
+    <ul id="messages"></ul>
+  </section>
+
+  <section>
+    <details>
+      <summary>Log events</summary>
+      <ul id="events"></ul>
+    </details>
+  </section>
 
   <script>
-    const messagesElement = document.getElementById('messages');
-    const messageForm = document.getElementById('messageForm');
-    const messageInput = document.getElementById('messageInput');
-    const statusElement = document.getElementById('status');
+    const element = (id) => document.getElementById(id);
+    const STATE_LABELS = {
+      THINKING: 'Thinking',
+      CONVERGING: 'Converging',
+      OVERTHINKING: 'Overthinking',
+      STUCK: "I'm stuck",
+      ANSWERED: 'Answered',
+    };
+    const END_WORDS = { answered: 'answered', takeover: 'taken over', wizard: 'ended', replaced: 'replaced' };
+    const SPEAKERS = { sent: 'Sent', received: 'Received', window: 'Window', error: 'Not done' };
 
-    // Use the same host and port that served this webpage.
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${protocol}//${location.host}/?dashboard=true`);
+    let control = null;   // ?role=control: the participant's window and the log
+    let chat = null;      // ?dashboard=true: lines to and from the robot
+    let status = null;
+    let trialSeq = null;
+    let trialStartLocal = 0;
+    let nextTrialAtLocal = null;
+    let alertedSeq = null;
+    let lastProgressSent = 0;
 
-    // Add a timestamped message to the webpage.
-    function showMessage(message) {
-      const item = document.createElement('div');
-      item.className = `message ${message.direction}`;
+    const wsBase = () => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/`;
+    const clock = (time) => new Date(time || Date.now()).toLocaleTimeString([], { hour12: false });
 
-      const timestamp = document.createElement('span');
-      timestamp.className = 'timestamp';
-      timestamp.textContent = new Date(message.timestamp).toLocaleTimeString();
-
-      const direction = { received: 'Received', window: 'Window' }[message.direction] || 'Sent';
-      const text = document.createTextNode(`${direction}: ${message.text}`);
-
-      item.append(timestamp, text);
-      messagesElement.appendChild(item);
-      messagesElement.scrollTop = messagesElement.scrollHeight;
+    function showServer() {
+      const up = [control, chat].every((socket) => socket && socket.readyState === WebSocket.OPEN);
+      element('server').textContent = up ? 'Server connected' : 'Server disconnected, retrying…';
+      element('server').className = up ? 'ok' : 'bad';
     }
 
-    // Show socket connection changes.
-    socket.addEventListener('open', () => {
-      statusElement.textContent = 'Connected';
-    });
+    function showRobots(count) {
+      element('robots').textContent = count ? `Robot connected${count > 1 ? ` (${count})` : ''}` : 'No robot connected';
+      element('robots').className = count ? 'ok' : 'bad';
+    }
 
-    socket.addEventListener('close', () => {
-      statusElement.textContent = 'Disconnected';
-    });
+    function connectControl() {
+      control = new WebSocket(`${wsBase()}?role=control`);
+      control.addEventListener('open', showServer);
+      control.addEventListener('close', () => {
+        showServer();
+        setTimeout(connectControl, 1000);
+      });
+      control.addEventListener('message', (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'status') {
+          applyStatus(message);
+        } else if (message.type === 'event') {
+          addEvent(message);
+        } else if (message.type === 'error') {
+          addLine({ direction: 'error', text: message.message });
+        }
+      });
+    }
 
-    socket.addEventListener('error', () => {
-      statusElement.textContent = 'Connection error';
-    });
+    function connectChat() {
+      chat = new WebSocket(`${wsBase()}?dashboard=true`);
+      chat.addEventListener('open', showServer);
+      chat.addEventListener('close', () => {
+        showServer();
+        showRobots(0);
+        setTimeout(connectChat, 1000);
+      });
+      chat.addEventListener('message', (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'robots') {
+          showRobots(message.count);
+        } else {
+          addLine(message);
+        }
+      });
+    }
 
-    // Display messages received from the robot.
-    socket.addEventListener('message', (event) => {
-      showMessage(JSON.parse(event.data));
-    });
+    function command(cmd, value, extra = {}) {
+      if (control && control.readyState === WebSocket.OPEN) {
+        control.send(JSON.stringify({ cmd, value, ...extra }));
+      }
+    }
 
-    // Send typed text to the server and then to the robot.
-    messageForm.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const text = messageInput.value.trim();
+    function applyStatus(message) {
+      status = message;
+      const count = message.participantsConnected;
+      element('screens').textContent = count
+        ? `${count} participant screen${count > 1 ? 's' : ''} connected`
+        : 'No participant screen connected';
+      element('screens').className = count ? 'ok' : 'bad';
+      if (message.logFile) {
+        element('logFile').textContent = message.logFile;
+      }
+      if (document.activeElement !== element('participantId')) {
+        element('participantId').value = message.participantId || '';
+      }
+      element('condition').value = message.condition;
+      nextTrialAtLocal = message.nextTrialInMs === null || message.nextTrialInMs === undefined
+        ? null
+        : performance.now() + message.nextTrialInMs;
 
-      if (!text || socket.readyState !== WebSocket.OPEN) {
+      const trial = message.trial;
+      if (trial && trial.seq !== trialSeq) {
+        trialSeq = trial.seq;
+        trialStartLocal = performance.now() - (trial.elapsedMs || 0);
+        // A trial that started by itself after a take-over keeps the take-over banner up.
+        if (!trial.auto) {
+          element('alert').style.display = 'none';
+          document.title = 'Wizard of Oz';
+        }
+      }
+      // ...until that trial ends without a take-over of its own.
+      if (trial && !trial.active && !trial.takeover) {
+        element('alert').style.display = 'none';
+        document.title = 'Wizard of Oz';
+      }
+      document.querySelectorAll('[data-state]').forEach((button) => {
+        button.classList.toggle('current', Boolean(trial && trial.active && button.dataset.state === trial.state));
+      });
+      // The slider moves the bar only while a trial runs and the robot is not stuck.
+      const frozen = !trial || !trial.active || trial.state === 'STUCK';
+      element('progress').disabled = frozen;
+      if (trial && (frozen || document.activeElement !== element('progress'))) {
+        element('progress').value = trial.progress;
+        element('progressValue').textContent = `${trial.progress}%${trial.active && trial.state === 'STUCK' ? ' (frozen)' : ''}`;
+      }
+      if (trial && trial.takeover && alertedSeq !== trial.seq) {
+        alertedSeq = trial.seq;
+        const onScreen = (trial.takeover.clientElapsedMs / 1000).toFixed(1);
+        const byServer = (trial.takeover.serverElapsedMs / 1000).toFixed(1);
+        element('alert').textContent = `Trial ${trial.id}: participant took over at ${onScreen} s (server clock ${byServer} s). `
+          + 'Skip its answer; the next trial starts by itself.';
+        element('alert').style.display = 'block';
+        document.title = `Take over at ${onScreen} s`;
+      }
+      renderTrialInfo();
+    }
+
+    function renderTrialInfo() {
+      const trial = status && status.trial;
+      if (!trial) {
+        element('trialInfo').textContent = 'No trial running';
         return;
       }
+      if (!trial.active) {
+        const how = END_WORDS[trial.endReason] || 'ended';
+        const next = nextTrialAtLocal === null
+          ? ''
+          : ` · next trial in ${Math.max(0, (nextTrialAtLocal - performance.now()) / 1000).toFixed(1)} s`;
+        element('trialInfo').textContent = `Trial ${trial.id} ${how} at ${(trial.elapsedMs / 1000).toFixed(1)} s${next}`;
+        return;
+      }
+      const seconds = ((performance.now() - trialStartLocal) / 1000).toFixed(1);
+      const state = STATE_LABELS[trial.state] || trial.state;
+      element('trialInfo').textContent = `Trial ${trial.id} · ${state} · ${seconds} s${trial.auto ? ' · started by itself' : ''}`;
+    }
 
-      socket.send(JSON.stringify({ text }));
-      messageInput.value = '';
-      messageInput.focus();
+    setInterval(renderTrialInfo, 100);
+
+    // One timeline: lines sent to the robot, what it heard, window changes and refused commands.
+    function addLine(message) {
+      const item = document.createElement('li');
+      item.className = message.direction;
+      const time = document.createElement('span');
+      time.className = 'time';
+      time.textContent = clock(message.timestamp);
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = SPEAKERS[message.direction] || 'Sent';
+      item.append(time, who, document.createTextNode(message.text));
+      element('messages').prepend(item);
+      while (element('messages').children.length > 200) {
+        element('messages').lastChild.remove();
+      }
+    }
+
+    // Raw log events, as written to the CSV file.
+    function addEvent(entry) {
+      const parts = [
+        entry.time ? clock(entry.time) : '',
+        entry.trialId ? `trial ${entry.trialId}` : '',
+        entry.event,
+        entry.value !== '' && entry.value !== undefined ? String(entry.value) : '',
+        entry.clientElapsedMs !== '' && entry.clientElapsedMs !== undefined ? `screen ${entry.clientElapsedMs} ms` : '',
+        entry.serverElapsedMs !== '' && entry.serverElapsedMs !== undefined ? `server ${entry.serverElapsedMs} ms` : '',
+      ].filter(Boolean);
+      const item = document.createElement('li');
+      item.textContent = parts.join('  ·  ');
+      element('events').prepend(item);
+      while (element('events').children.length > 200) {
+        element('events').lastChild.remove();
+      }
+    }
+
+    element('participantUrl').textContent = `${location.origin}/participant`;
+    element('setParticipant').addEventListener('click', () => command('set_participant', element('participantId').value));
+    element('participantId').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        command('set_participant', element('participantId').value);
+      }
     });
+    element('condition').addEventListener('change', () => command('set_condition', element('condition').value));
+    element('start').addEventListener('click', () => command('start_trial'));
+    element('end').addEventListener('click', () => command('end_trial'));
+    document.querySelectorAll('[data-state]').forEach((button) => {
+      button.addEventListener('click', () => command('set_state', button.dataset.state));
+    });
+
+    // While dragging, update the participant's bar about ten times a second without logging;
+    // the value where the slider is released is logged.
+    element('progress').addEventListener('input', () => {
+      element('progressValue').textContent = `${element('progress').value}%`;
+      const now = performance.now();
+      if (now - lastProgressSent > 100) {
+        lastProgressSent = now;
+        command('set_progress', Number(element('progress').value), { final: false });
+      }
+    });
+    element('progress').addEventListener('change', () => command('set_progress', Number(element('progress').value)));
+
+    // Send a typed line to the robot (Logan's chat).
+    element('messageForm').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = element('messageInput').value.trim();
+      if (!text || !chat || chat.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      chat.send(JSON.stringify({ text }));
+      element('messageInput').value = '';
+      element('messageInput').focus();
+    });
+
+    // Keyboard shortcuts, except while typing in a field.
+    document.addEventListener('keydown', (event) => {
+      const tag = event.target.tagName;
+      if ((tag === 'INPUT' && event.target.type === 'text') || tag === 'SELECT' || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      const shortcuts = {
+        s: () => command('start_trial'),
+        e: () => command('end_trial'),
+        1: () => command('set_state', 'THINKING'),
+        2: () => command('set_state', 'CONVERGING'),
+        3: () => command('set_state', 'OVERTHINKING'),
+        4: () => command('set_state', 'STUCK'),
+      };
+      const action = shortcuts[event.key.toLowerCase()];
+      if (action) {
+        event.preventDefault();
+        action();
+      }
+    });
+
+    connectControl();
+    connectChat();
   </script>
 </body>
 </html>

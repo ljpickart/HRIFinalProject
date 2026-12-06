@@ -9,7 +9,7 @@ const windowHub = require('./windowHub');
 // Port used for both the webpage and WebSocket connections.
 const PORT = process.env.PORT || 8080;
 
-// Read the dashboard webpage from disk.
+// The wizard page (robot chat and trial controls), read from disk.
 const pagePath = path.join(__dirname, 'index.html');
 
 // Create one HTTP server for both normal webpage requests and WebSockets.
@@ -20,7 +20,7 @@ const httpServer = http.createServer((request, response) => {
     return;
   }
 
-  // /participant and /control pages.
+  // /participant page; /control redirects to the wizard page.
   if (windowHub.handleHttp(request, response)) {
     return;
   }
@@ -59,6 +59,11 @@ windowHub.setWizardPageNotifier((text) => {
   });
 });
 
+// The wizard page shows whether a robot is connected.
+function robotStatus() {
+  return { type: 'robots', count: robotClients.size };
+}
+
 // Route dashboard messages to every connected robot.
 function sendToRobots(text) {
   for (const socket of robotClients) {
@@ -83,6 +88,7 @@ socketServer.on('connection', (socket, request) => {
   if (isDashboard) {
     dashboardClients.add(socket);
     console.log('Dashboard connected');
+    socket.send(JSON.stringify(robotStatus()));
 
     socket.on('message', (message) => {
       try {
@@ -123,7 +129,7 @@ socketServer.on('connection', (socket, request) => {
     return;
   }
 
-  // Participant page (?role=participant) and control page (?role=control).
+  // Participant page (?role=participant) and the wizard page's trial controls (?role=control).
   if (windowHub.handleConnection(socket, request)) {
     return;
   }
@@ -131,6 +137,7 @@ socketServer.on('connection', (socket, request) => {
   // All non-dashboard clients are treated as robot clients.
   robotClients.add(socket);
   console.log('Robot connected');
+  sendToDashboards(robotStatus());
 
   socket.on('message', (message) => {
     const text = message.toString();
@@ -146,12 +153,12 @@ socketServer.on('connection', (socket, request) => {
   socket.on('close', () => {
     robotClients.delete(socket);
     console.log('Robot disconnected');
+    sendToDashboards(robotStatus());
   });
 });
 
 httpServer.listen(PORT, () => {
-  console.log(`Dashboard: http://localhost:${PORT}`);
+  console.log(`Wizard page: http://localhost:${PORT}`);
   console.log(`WebSocket: ws://localhost:${PORT}`);
   console.log(`Participant page: http://localhost:${PORT}/participant`);
-  console.log(`Control page: http://localhost:${PORT}/control`);
 });
